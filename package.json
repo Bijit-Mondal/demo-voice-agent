@@ -6,7 +6,17 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "@types/ws": "^8.18.1",
     "nitro": "latest",
     "vite": "beta"
+  },
+  "dependencies": {
+    "@ai-sdk/elevenlabs": "^2.0.20",
+    "@ai-sdk/gladia": "^2.0.20",
+    "@ai-sdk/openai": "^3.0.34",
+    "ai": "^6.0.101",
+    "voice-agent-ai-sdk": "^1.0.1",
+    "ws": "^8.19.0",
+    "zod": "^4.3.6"
   }
 }
