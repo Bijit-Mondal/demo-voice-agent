@@ -13,7 +13,9 @@
   "dependencies": {
     "@ai-sdk/elevenlabs": "^2.0.20",
     "@ai-sdk/gladia": "^2.0.20",
+    "@ai-sdk/lmnt": "^2.0.21",
     "@ai-sdk/openai": "^3.0.34",
+    "@openrouter/ai-sdk-provider": "^2.2.3",
     "ai": "^6.0.101",
     "voice-agent-ai-sdk": "^1.0.1",
     "ws": "^8.19.0",
