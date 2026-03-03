@@ -21,6 +21,9 @@ export function setupApp(element: HTMLElement) {
   let assistantBubble: HTMLDivElement | null = null;
   let isRecording = false;
   let isAssistantSpeaking = false;
+  let audioContext: AudioContext | null = null;
+  let scheduledUntil = 0;
+  let playbackGeneration = 0;
   let selectedInputDeviceId = "";
 
   const container = document.createElement("section");
@@ -168,18 +171,67 @@ export function setupApp(element: HTMLElement) {
     return btoa(binary);
   }
 
-  async function playBase64Audio(base64: string, mimeType: string) {
-    try {
-      isAssistantSpeaking = true;
-      const audio = new Audio(`data:${mimeType};base64,${base64}`);
-      await audio.play();
-      await new Promise<void>((resolve) => {
-        audio.onended = () => resolve();
-        audio.onerror = () => resolve();
-      });
-    } finally {
-      isAssistantSpeaking = false;
+  function getAudioContext() {
+    if (!audioContext || audioContext.state === "closed") {
+      audioContext = new AudioContext();
     }
+    if (audioContext.state === "suspended") {
+      void audioContext.resume();
+    }
+    return audioContext;
+  }
+
+  function clearAssistantAudioPlayback() {
+    playbackGeneration += 1;
+    // Invalidate the scheduled timeline by closing and nulling the context.
+    // All already-scheduled BufferSourceNodes on it will go silent immediately.
+    if (audioContext) {
+      void audioContext.close();
+      audioContext = null;
+    }
+    scheduledUntil = 0;
+    isAssistantSpeaking = false;
+  }
+
+  async function enqueueAssistantAudio(base64: string, mimeType: string) {
+    const generationAtEnqueue = playbackGeneration;
+
+    let arrayBuffer: ArrayBuffer;
+    try {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      arrayBuffer = bytes.buffer;
+    } catch {
+      return;
+    }
+
+    // Decode can be slow — check generation before and after
+    let audioBuffer: AudioBuffer;
+    try {
+      const ctx = getAudioContext();
+      audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+    } catch {
+      return;
+    }
+
+    if (generationAtEnqueue !== playbackGeneration) return;
+
+    const ctx = getAudioContext();
+    const startAt = Math.max(ctx.currentTime, scheduledUntil);
+    scheduledUntil = startAt + audioBuffer.duration;
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(ctx.destination);
+    source.start(startAt);
+
+    isAssistantSpeaking = true;
+    source.onended = () => {
+      if (generationAtEnqueue === playbackGeneration && scheduledUntil <= ctx.currentTime + 0.05) {
+        isAssistantSpeaking = false;
+      }
+    };
   }
 
   function guessMime(format?: string) {
@@ -236,7 +288,11 @@ export function setupApp(element: HTMLElement) {
       }
 
       if ((payload.type === "audio_chunk" || payload.type === "audio") && payload.data) {
-        await playBase64Audio(payload.data, guessMime(payload.format));
+        void enqueueAssistantAudio(payload.data, guessMime(payload.format));
+      }
+
+      if (payload.type === "speech_interrupted") {
+        clearAssistantAudioPlayback();
       }
 
       if (payload.type === "transcription_error" || payload.type === "stream_error") {
@@ -262,6 +318,7 @@ export function setupApp(element: HTMLElement) {
     }
 
     if (isAssistantSpeaking && socket?.readyState === WebSocket.OPEN) {
+      clearAssistantAudioPlayback();
       socket.send(JSON.stringify({ type: "interrupt", reason: "user_speaking" }));
     }
 
